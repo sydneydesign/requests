@@ -67,7 +67,7 @@ The plugin loads its instructions when a session starts.
 
 ## Usage
 
-1. Talk to Claude as usual. When Claude logs something, it adds a line such as `→ 2 requests logged: Pricing page (1), Login bug (1)`.
+1. Talk to Claude as usual. When the list changes, Claude ends its reply with a line such as `→ 2 logged, 1 closed: Pricing page (2), Login bug (1)`.
 2. Open the flag icon in Orca's right sidebar.
 3. To answer a request, press **Reply**. Orca switches to the chat the request came from and copies its reference. Paste it and write your answer after it: `[k3fp] the second option`. Claude then moves the request on.
 
@@ -104,7 +104,7 @@ Claude also gets reminders:
 
 - With every message you type, Claude sees its own idle requests in that chat.
 - With every message you type, Claude sees what waits on you in that chat and project. Other projects appear only as a count.
-- When a session starts, Claude sees the project's requests that nobody touched for over a day.
+- When a session starts, Claude sees the project's requests that nobody touched for over a day, and the threads finished this week, so it reuses their names.
 
 **What Claude logs.** Claude logs anything that involves work, even work it finishes in the same reply. It skips quick questions it answers on the spot.
 
