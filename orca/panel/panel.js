@@ -69,9 +69,9 @@
     if (min < 7 * 1440) return `${Math.round(min / 1440)}d`
     return new Date(t).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' })
   }
-  // Same rule as the store: in progress with no update for over 30 min. Probably done and never closed.
-  const STALE_MINUTES = 30
-  const isStale = (i) => i.status === 'run' && Date.now() - Date.parse(i.updated) > STALE_MINUTES * 60000
+  // Same rule as the store: in progress with no update for over 30 min (3 h when handed off).
+  // Probably done and never closed.
+  const isStale = (i) => i.status === 'run' && Date.now() - Date.parse(i.updated) > (i.via ? 180 : 30) * 60000
 
   // ---------- Filtering
   function threadOf(item) {

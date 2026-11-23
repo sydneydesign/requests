@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { count, filePath, isUnread, markSeen, modify, read, remove, update } from '../claude/bin/store.mjs'
+import { archive, count, filePath, isUnread, markSeen, modify, read, remove, update } from '../claude/bin/store.mjs'
 
 // Orca's host API has no way to focus a terminal, so "Go to chat" uses Orca's own command-line
 // tool, which ships with the app. The worker runs as the user, so it can call it.
@@ -182,7 +182,8 @@ export default function activate(orca) {
   })
 
   orca.panels.handle('requests.remove',async ({ id }) => {
-    modify((d) => remove(d, id), file)
+    const item = modify((d) => remove(d, id), file)
+    archive([item], file)
     check()
     return snapshot
   })

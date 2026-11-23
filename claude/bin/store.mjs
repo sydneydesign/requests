@@ -89,16 +89,43 @@ export function modify(change, file = filePath()) {
       sleep(40)
     }
   }
+  const tmp = `${file}.${process.pid}.tmp`
   try {
     const data = read(file)
     const result = change(data)
-    const tmp = `${file}.${process.pid}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n')
-    fs.renameSync(tmp, file)
+    renameWithRetry(tmp, file)
     return result
   } finally {
+    fs.rmSync(tmp, { force: true })
     fs.rmSync(lock, { recursive: true, force: true })
   }
+}
+
+// On Windows the rename fails (EPERM, EBUSY, EACCES) while another process, such as the
+// Orca panel, has the file open for reading. That lasts milliseconds, so try again for about a second.
+function renameWithRetry(from, to) {
+  const start = Date.now()
+  for (;;) {
+    try {
+      fs.renameSync(from, to)
+      return
+    } catch (error) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || Date.now() - start > 1_000) throw error
+      sleep(25)
+    }
+  }
+}
+
+// Deleted requests are appended to removed.jsonl next to the list, one per line, so a
+// delete in the panel or a clean can be undone by hand.
+export function archive(items, file = filePath()) {
+  if (!items.length) return
+  const at = now()
+  const lines = items.map((i) => JSON.stringify({ ...i, removed: at })).join('\n') + '\n'
+  try {
+    fs.appendFileSync(path.join(path.dirname(file), 'removed.jsonl'), lines)
+  } catch {}
 }
 
 const key = (text) =>
@@ -250,14 +277,26 @@ function dropEmptyThreads(data) {
   data.threads = data.threads.filter((t) => withItems.has(t.id))
 }
 
-// Deletes requests that were done more than `days` days ago.
-export function clean(data, days = 14) {
+// Deletes requests that were done more than `days` days ago, only in `project` when given.
+// Returns the deleted requests.
+export function clean(data, days = 14, project = null) {
   const limit = Date.now() - days * 86_400_000
-  const before = data.items.length
-  data.items = data.items.filter((i) => i.status !== 'done' || Date.parse(i.updated) > limit)
+  const inProject = (i) => {
+    if (!project) return true
+    const t = data.threads.find((t) => t.id === i.thread)
+    return Boolean(t) && key(t.project) === key(project)
+  }
+  const removed = data.items.filter((i) => i.status === 'done' && Date.parse(i.updated) <= limit && inProject(i))
+  data.items = data.items.filter((i) => !removed.includes(i))
   dropEmptyThreads(data)
-  return before - data.items.length
+  return removed
 }
+
+export function threadOf(data, item) {
+  return data.threads.find((t) => t.id === item.thread) || null
+}
+
+export const sameProject = (a, b) => key(a) === key(b)
 
 export function count(data) {
   const n = { need: 0, run: 0, queue: 0, done: 0 }
@@ -266,8 +305,24 @@ export function count(data) {
 }
 
 // In progress and untouched for longer than this: probably finished and never closed.
+// Work handed off (`via` set) often runs for hours, so it gets a longer limit.
 export const STALE_MINUTES = 30
+export const STALE_HANDED_OFF_MINUTES = 180
 
 export function isStale(item, at = Date.now()) {
-  return item.status === 'run' && at - Date.parse(item.updated) > STALE_MINUTES * 60_000
+  if (item.status !== 'run') return false
+  const limit = item.via ? STALE_HANDED_OFF_MINUTES : STALE_MINUTES
+  return at - Date.parse(item.updated) > limit * 60_000
+}
+
+// In progress or queued and untouched for more than a day: shown when a session starts.
+export function isForgotten(item, at = Date.now()) {
+  return (item.status === 'run' || item.status === 'queue') && at - Date.parse(item.updated) > 86_400_000
+}
+
+export function age(iso, at = Date.now()) {
+  const m = Math.max(0, Math.round((at - Date.parse(iso)) / 60_000))
+  if (m < 60) return `${m}m`
+  const h = Math.round(m / 60)
+  return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`
 }

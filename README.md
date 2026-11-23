@@ -68,9 +68,11 @@ Press **Board** at the top of the panel to see the requests as columns, one per 
 | Queued | It's waiting for something else to finish first. |
 | Done | It's addressed. You can reopen it from the panel. |
 
-A request in progress with no update for over 30 minutes shows "idle" and how long, in orange. It is probably finished and never closed: mark it done, or tell Claude. Claude also gets a reminder about its own idle requests with every message.
+A request in progress with no update for over 30 minutes (3 hours when Claude handed it to a subagent or another session) shows "idle" and how long, in orange. It is probably finished and never closed: mark it done, or tell Claude. Claude also gets a reminder about its own idle requests with every message. When a session starts, Claude also sees the project's requests in progress or queued that nobody touched for over a day.
 
 The file stores the statuses as short codes: `need`, `run`, `queue` and `done`. Claude's command takes them as `needs-you`, `working`, `queued` and `done`.
+
+Claude gets its reminders only on messages you type. Subagent reports, task notifications and messages from other sessions don't trigger them and don't mark anything as read. The reminder about what waits on you names only this chat's and this project's requests. Workers that an orchestrator dispatches don't log requests: their coordinator does.
 
 The status bar counter turns orange only when something new needs you. Quick questions Claude answers on the spot aren't logged; anything that involves work is, even if it's finished in the same reply.
 
@@ -89,6 +91,7 @@ In Claude Code: `/plugin marketplace update requests`, then start a new session.
 ## Notes
 
 - If Claude Code asks for permission every time it logs a request, allow `node …/requests.mjs` in `/permissions`.
+- Deleting a request, in the panel or with `clean`, keeps a copy in `~/.requests/removed.jsonl`. `clean` below one day needs `--yes`.
 - The list is per computer. It doesn't sync between machines.
 - **Reply** and **Go to chat** open the chat's tab, not a specific message in it. Requests logged before version 0.4.0 don't know their chat, so they offer **Copy reference** instead.
 - Clicking the counter doesn't open the panel, because Orca doesn't let plugins open their own panel.

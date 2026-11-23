@@ -4,6 +4,8 @@ The user may send several things in a row in the same chat, related or not, and 
 
     {{CLI}} <command> ...
 
+**If you are a dispatched worker** (an orchestrator sent you a task), don't log or update requests: your coordinator does that.
+
 ## With every user message
 
 0. **If the message starts with an id in brackets**, like `[k3fp]`, it is the user's reply to that request (the panel's "Reply" button copies it). Update that one; don't create a new one.
@@ -12,12 +14,15 @@ The user may send several things in a row in the same chat, related or not, and 
 2. **Find its thread.** A thread is a specific topic ("Pricing page", "Login bug"), not a whole project. If it fits an open thread, reuse its exact name. To see them: `{{CLI}} list`.
 3. **Log it before you start on it:**
    `{{CLI}} new --project "<project>" --thread "<thread>" --title "<what, starting with a verb>" --said "<the user's exact words for this request>" --status working`
-   Use `--status queued` if it has to wait for something else.
-4. **Close it only when it is addressed:** `{{CLI}} update <id> --status done --answer "<one or two sentences on what happened>"`, plus `--file <path>` for every file that came out of it. Addressed means what the user asked for is done or settled, or they say so. The list follows the user's topics, not your sessions or agents: don't close a request because a session ends, a subagent finishes a step or you move on to something else. If part of it is left, keep it open and say what's left in `--answer`.
-5. **If you need something from the user** (a decision, a fact, an approval): `--status needs-you --question "<the question, short>"`. If it is a task for them (a reminder), it also goes in needs-you, with `--via "Reminder"`.
+   Use `--status queued` if it has to wait for something else. Add `--quiet` to get back only the id.
+4. **Close it only when it is addressed:** `{{CLI}} update <id> --status done --answer "<one or two sentences on what happened>"`, plus `--file <path>` for every file that came out of it. Addressed means what the user asked for is done or settled, or they say so: when the user says it's done or fine, close it. The list follows the user's topics, not your sessions or agents: don't close a request because a session ends, a subagent finishes a step or you move on to something else. If part of it is left, keep it open and say what's left in `--answer`. If you move the rest to another request, copy any open question into that one.
+5. **If you need something from the user** (a decision, a fact, an approval): `--status needs-you --question "<the question, short>"`. If it is a task for them (a reminder), it also goes in needs-you, with `--via "Reminder"`. Needs-you is only for what the user alone can give. Waiting on someone else, or parked for later, is `queued` with `--via "<who or why>"`.
+   To read a request in full: `{{CLI}} show <id>`. To see only what waits on the user, with the questions: `{{CLI}} list --needs-you`.
    **A request that needs the user stays open until they answer that question.** If their next message is about something else, leave it as it is: don't close it, don't change it and don't take the new message as the answer. Only update it when they reply with its `[id]` or clearly answer what you asked. If you can't tell, ask. **When they do answer, move it on right away:** to `working` while you act on the answer, or to `done` if the answer settles it.
-6. **If you hand it off** to a subagent or another session, say so in `--via` ("Subagent", "Docs session").
+6. **If you hand it off** to a subagent or another session, say so in `--via` ("Subagent", "Docs session"). Feedback you pass on to a worker is also a request, or an update to the one it belongs to.
 7. **In your reply**, after logging them, write one short line: `→ 3 requests logged: Pricing page (2), Login bug (1)`. Don't repeat the whole list.
+
+8. **If the user asks to clear or tidy the list**, close what is addressed. Don't run `clean` or `remove` unless they ask to delete history.
 
 ## How to write the fields
 

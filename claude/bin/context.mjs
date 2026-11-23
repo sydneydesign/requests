@@ -5,13 +5,37 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { STALE_MINUTES, STATUS_NAME, isStale, isUnread, markChatSeen, modify, originFromEnv, read, sameChat } from './store.mjs'
+import { STALE_MINUTES, STATUS_NAME, age, isForgotten, isStale, isUnread, markChatSeen, modify, originFromEnv, read, sameChat, sameProject } from './store.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const cli = `node "${path.join(here, 'requests.mjs')}"`
 
-// Claude Code sends data on stdin; we don't need it, but it has to be drained.
-try { fs.readFileSync(0) } catch {}
+// Claude Code sends the hook's data as JSON on stdin. For "message" it holds the prompt.
+let input = {}
+try {
+  input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}')
+} catch {}
+const prompt = typeof input.prompt === 'string' ? input.prompt : ''
+
+// The project this session works in: the same default the CLI uses for --project.
+const project = process.env.REQUESTS_PROJECT || path.basename(input.cwd || process.cwd())
+
+// Prompts that no person typed: subagent hand-backs, task notifications, messages from other
+// sessions and Orca orchestration. They must not mark anything as read or repeat the reminders.
+const MACHINE_PROMPT = [
+  /^\s*<task-notification>/,
+  /^\s*\[SYSTEM NOTIFICATION/,
+  /<agent-message\b/,
+  /^\s*Another Claude session sent a message/,
+  /^\s*You have \d+ (new )?orchestration messages?/i
+]
+const isMachinePrompt = (p) => MACHINE_PROMPT.some((re) => re.test(p))
+
+// A worker that an orchestrator dispatched. Its coordinator logs the user's requests, so the
+// worker must not log its brief as a request of its own.
+const isWorkerPrompt = (p) => /You are a dispatched worker/i.test(p) || /Your task ID is:?\s*task_/i.test(p)
+
+const short = (s, n) => (s.length > n ? s.slice(0, n - 3) + '…' : s)
 
 function openRequests() {
   let data
@@ -37,13 +61,27 @@ function openRequests() {
       hiddenThreads++
       continue
     }
-    const short = (s) => (s.length > 60 ? s.slice(0, 57) + '…' : s)
-    let l = `- ${t.topic} (${t.project}): ` + items.slice(0, MAX_ITEMS).map((i) => `${i.id} ${short(i.title)} [${STATUS_NAME[i.status]}]`).join('; ')
+    let l = `- ${t.topic} (${t.project}): ` + items.slice(0, MAX_ITEMS).map((i) => `${i.id} ${short(i.title, 60)} [${STATUS_NAME[i.status]}]`).join('; ')
     if (items.length > MAX_ITEMS) l += `; and ${items.length - MAX_ITEMS} more`
     lines.push(l)
   }
   if (hiddenThreads) lines.push(`- and ${hiddenThreads} more threads with open requests (see them with "list")`)
-  return lines.length ? `Threads with open requests:\n${lines.join('\n')}` : 'No open requests.'
+  let out = lines.length ? `Threads with open requests:\n${lines.join('\n')}` : 'No open requests.'
+
+  // Requests of this project that nobody has touched for over a day: probably done or abandoned.
+  const forgotten = data.items
+    .filter((i) => isForgotten(i) && inThisProject(data, i))
+    .sort((a, b) => a.updated.localeCompare(b.updated))
+  if (forgotten.length) {
+    const shown = forgotten.slice(0, 6).map((i) => `${i.id} ${short(i.title, 50)} [${STATUS_NAME[i.status]}, ${age(i.updated)}]`)
+    out += `\n\nIn ${project}, untouched for over a day: ${shown.join('; ')}${forgotten.length > 6 ? `, and ${forgotten.length - 6} more` : ''}. When the user's work touches one, close it if it is addressed.`
+  }
+  return out
+}
+
+function inThisProject(data, item) {
+  const t = data.threads.find((t) => t.id === item.thread)
+  return Boolean(t) && sameProject(t.project, project)
 }
 
 const mode = process.argv[2]
@@ -51,12 +89,16 @@ if (mode === 'start') {
   const instructions = fs.readFileSync(path.join(here, '..', 'INSTRUCTIONS.md'), 'utf8').replaceAll('{{CLI}}', cli)
   console.log(`${instructions}\n${openRequests()}`)
 } else if (mode === 'message') {
-  markThisChatSeen()
-  console.log(`[requests] If this message brings new requests or moves an existing one, log it with ${cli} (instructions at the start of the session).`)
-  const waiting = waitingOnUser()
-  if (waiting) console.log(waiting)
-  const stale = staleInThisChat()
-  if (stale) console.log(stale)
+  if (isWorkerPrompt(prompt)) {
+    console.log('[requests] You are a dispatched worker. Do not log or update requests: your coordinator does that for the user.')
+  } else if (!isMachinePrompt(prompt)) {
+    markThisChatSeen()
+    console.log(`[requests] If this message brings new requests or moves an existing one, log it with ${cli} (instructions at the start of the session).`)
+    const waiting = waitingOnUser()
+    if (waiting) console.log(waiting)
+    const stale = staleInThisChat()
+    if (stale) console.log(stale)
+  }
 }
 
 // The user just wrote in this chat, so they have read what Claude said here: mark this chat's
@@ -72,7 +114,8 @@ function markThisChatSeen() {
 }
 
 // Reminds Claude, with every message, what is still waiting on the user, so a reply about
-// something else never closes it by accident. Prints nothing when nothing is waiting.
+// something else never closes it by accident. Names only this chat's and this project's
+// requests; the rest is a count. Prints nothing when nothing is waiting.
 function waitingOnUser() {
   let data
   try {
@@ -80,18 +123,23 @@ function waitingOnUser() {
   } catch {
     return ''
   }
+  const origin = originFromEnv()
   const waiting = data.items
     .filter((i) => i.status === 'need')
     .sort((a, b) => b.updated.localeCompare(a.updated))
   if (!waiting.length) return ''
-  const shown = waiting.slice(0, 5).map((i) => `[${i.id}] ${i.title.length > 50 ? i.title.slice(0, 47) + '…' : i.title}`)
-  const more = waiting.length > 5 ? `, and ${waiting.length - 5} more` : ''
-  return `[requests] Still waiting on the user: ${shown.join('; ')}${more}. Keep them open unless this message answers them.`
+  const here = waiting.filter((i) => (origin && sameChat(i.origin, origin)) || inThisProject(data, i))
+  const elsewhere = waiting.length - here.length
+  const others = elsewhere ? `${elsewhere} more in other projects` : ''
+  if (!here.length) return `[requests] ${elsewhere} ${elsewhere > 1 ? 'requests' : 'request'} in other projects ${elsewhere > 1 ? 'wait' : 'waits'} on the user. Not this chat's: leave them alone.`
+  const shown = here.slice(0, 5).map((i) => `[${i.id}] ${short(i.title, 50)}`)
+  const more = [here.length > 5 ? `${here.length - 5} more here` : '', others].filter(Boolean).join(', ')
+  return `[requests] Still waiting on the user: ${shown.join('; ')}${more ? ` (and ${more})` : ''}. Keep them open unless this message answers them.`
 }
 
 // Work handed to workers or other sessions often finishes in a later turn, and then nothing
 // reminds Claude to close it. Lists this chat's requests in progress with no update for a while.
-// Outside Orca there is no chat to match, so it lists all of them.
+// Outside Orca there is no chat to match, so it lists this project's.
 function staleInThisChat() {
   let data
   try {
@@ -101,10 +149,10 @@ function staleInThisChat() {
   }
   const origin = originFromEnv()
   const stale = data.items
-    .filter((i) => isStale(i) && (!origin || sameChat(i.origin, origin)))
+    .filter((i) => isStale(i) && (origin ? sameChat(i.origin, origin) : inThisProject(data, i)))
     .sort((a, b) => a.updated.localeCompare(b.updated))
   if (!stale.length) return ''
-  const shown = stale.slice(0, 5).map((i) => `[${i.id}] ${i.title.length > 50 ? i.title.slice(0, 47) + '…' : i.title}`)
+  const shown = stale.slice(0, 5).map((i) => `[${i.id}] ${short(i.title, 50)}`)
   const more = stale.length > 5 ? `, and ${stale.length - 5} more` : ''
-  return `[requests] In progress with no update for over ${STALE_MINUTES} min: ${shown.join('; ')}${more}. Close the ones that are done; leave the rest.`
+  return `[requests] In progress with no update for over ${STALE_MINUTES} min (3 h when handed off): ${shown.join('; ')}${more}. Close the ones that are done; leave the rest.`
 }
