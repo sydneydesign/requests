@@ -5,7 +5,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { STALE_MINUTES, STATUS_NAME, age, isForgotten, isStale, isUnread, markChatSeen, modify, originFromEnv, read, sameChat, sameProject } from './store.mjs'
+import { STALE_MINUTES, STATUS_NAME, age, filePath, isForgotten, isStale, isUnread, markChatSeen, modify, originFromEnv, read, sameChat, sameProject } from './store.mjs'
+import { detectProject, language } from './project.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const cli = `node "${path.join(here, 'requests.mjs')}"`
@@ -17,8 +18,13 @@ try {
 } catch {}
 const prompt = typeof input.prompt === 'string' ? input.prompt : ''
 
-// The project this session works in: the same default the CLI uses for --project.
-const project = process.env.REQUESTS_PROJECT || path.basename(input.cwd || process.cwd())
+// The project this session works in: the same one the CLI logs to.
+let project
+try {
+  project = detectProject(input.cwd || process.cwd(), read())
+} catch {
+  project = detectProject(input.cwd || process.cwd())
+}
 
 // Prompts that no person typed: subagent hand-backs, task notifications, messages from other
 // sessions and Orca orchestration. They must not mark anything as read or repeat the reminders.
@@ -68,6 +74,15 @@ function openRequests() {
   if (hiddenThreads) lines.push(`- and ${hiddenThreads} more threads with open requests (see them with "list")`)
   let out = lines.length ? `Threads with open requests:\n${lines.join('\n')}` : 'No open requests.'
 
+  // Finished threads of this project, so a new request about the same topic reuses the name.
+  const week = Date.now() - 7 * 86_400_000
+  const finished = threads
+    .filter((t) => sameProject(t.project, project) && Date.parse(t.updated) > week)
+    .filter((t) => data.items.some((i) => i.thread === t.id) && data.items.every((i) => i.thread !== t.id || i.status === 'done'))
+    .slice(0, 10)
+    .map((t) => t.topic)
+  if (finished.length) out += `\nThreads in ${project} finished this week (reuse the name if a request fits): ${finished.join('; ')}`
+
   // Requests of this project that nobody has touched for over a day: probably done or abandoned.
   const forgotten = data.items
     .filter((i) => isForgotten(i) && inThisProject(data, i))
@@ -86,14 +101,21 @@ function inThisProject(data, item) {
 
 const mode = process.argv[2]
 if (mode === 'start') {
-  const instructions = fs.readFileSync(path.join(here, '..', 'INSTRUCTIONS.md'), 'utf8').replaceAll('{{CLI}}', cli)
-  console.log(`${instructions}\n${openRequests()}`)
+  const lang = language(filePath())
+  const languageRule = lang
+    ? `Write titles, answers and questions in ${lang}, whatever language the user or the project's instructions use.`
+    : "Write titles, answers and questions in the language the user writes to you in, even when the project's instructions use another one."
+  const instructions = fs
+    .readFileSync(path.join(here, '..', 'INSTRUCTIONS.md'), 'utf8')
+    .replaceAll('{{CLI}}', cli)
+    .replaceAll('{{LANGUAGE}}', languageRule)
+  console.log(`${instructions}\nThis session's project: ${project}.\n${openRequests()}`)
 } else if (mode === 'message') {
   if (isWorkerPrompt(prompt)) {
     console.log('[requests] You are a dispatched worker. Do not log or update requests: your coordinator does that for the user.')
   } else if (!isMachinePrompt(prompt)) {
     markThisChatSeen()
-    console.log(`[requests] If this message brings new requests or moves an existing one, log it with ${cli} (instructions at the start of the session).`)
+    console.log(`[requests] If this message brings new requests or moves an existing one, log it with ${cli} (instructions at the start of the session). If the list changes, end your reply with the → line.`)
     const waiting = waitingOnUser()
     if (waiting) console.log(waiting)
     const stale = staleInThisChat()

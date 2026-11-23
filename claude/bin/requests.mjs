@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 // The command Claude uses to log and update the user's requests.
 // Help: node requests.mjs help
-import path from 'node:path'
-import { STATUS_NAME, add, age, archive, clean, count, filePath, findItem, modify, originFromEnv, read, remove, sameProject, threadOf, update } from './store.mjs'
+import { STATUS_NAME, add, age, archive, clean, count, filePath, findItem, findThread, modify, originFromEnv, read, remove, sameProject, similarThreads, threadOf, update } from './store.mjs'
+import { canonicalProject, detectProject, language, readConfig, writeConfig } from './project.mjs'
 
 const HELP = `Usage: node requests.mjs <command> [options]
 
-  new      --thread T --title X [--project P] [--said "..."] [--status working]
-           [--via V] [--answer A] [--question Q] [--file F]... [--quiet]
-           Logs a request. Creates the thread (thread + project) if it doesn't exist.
-           --quiet prints only the new id.
+  new      --thread T --title X [--said "..."] [--context C] [--status working]
+           [--via V] [--answer A] [--question Q] [--file F]... [--project P] [--quiet]
+           Logs a request. Creates the thread if it doesn't exist.
+           The project comes from the git repository (the same for all its worktrees);
+           --project overrides it. --quiet prints only the new id.
+           --context says what a short reply ("yes", "the second one") was agreeing to.
   update   <id> [--status needs-you|working|queued|done] [--answer A] [--question Q]
-           [--clear-question] [--title X] [--via V] [--file F]... [--quiet]
+           [--clear-question] [--title X] [--thread T] [--context C] [--via V]
+           [--file F]... [--quiet]
+           --thread moves the request to another thread of the same project.
   show     <id>                        Everything about one request: said, question, answer, files.
   list     [--project P] [--done] [--needs-you]
            Open requests, grouped by thread, with their ids and the open questions.
@@ -20,12 +24,13 @@ const HELP = `Usage: node requests.mjs <command> [options]
   clean    [--days 14] [--project P] [--yes]
            Deletes requests done more than N days ago. Below 1 day it needs --yes.
            Deleted requests are kept in removed.jsonl next to the list.
+  config   [--language L]              Shows or sets settings. --language none removes it.
   path                                 Where the file is.
 
 Statuses: needs-you (waiting on the user), working, queued, done.`
 
 // Options that take a value, and flags that don't.
-const VALUED = ['thread', 'title', 'project', 'said', 'status', 'via', 'answer', 'question', 'file', 'days']
+const VALUED = ['thread', 'title', 'project', 'said', 'context', 'status', 'via', 'answer', 'question', 'file', 'days', 'language']
 const FLAGS = ['done', 'needs-you', 'quiet', 'clear-question', 'yes', 'help']
 
 // A valued option always takes the next argument, even when it starts with "--" ("--column
@@ -55,8 +60,9 @@ function parseArgs(argv) {
 }
 
 const ALLOWED = {
-  new: ['thread', 'title', 'project', 'said', 'status', 'via', 'answer', 'question', 'quiet', 'files'],
-  update: ['status', 'answer', 'question', 'clear-question', 'title', 'via', 'quiet', 'files'],
+  new: ['thread', 'title', 'project', 'said', 'context', 'status', 'via', 'answer', 'question', 'quiet', 'files'],
+  update: ['status', 'answer', 'question', 'clear-question', 'title', 'thread', 'context', 'via', 'quiet', 'files'],
+  config: ['language', 'files'],
   show: ['files'],
   list: ['project', 'done', 'needs-you', 'files'],
   remove: ['files'],
@@ -116,6 +122,7 @@ function show(id) {
   const out = [line(item, t), `Project: ${t ? t.project : '-'}`, `Created ${age(item.created)} ago, updated ${age(item.updated)} ago`]
   if (item.via) out.push(`Via: ${item.via}`)
   if (item.said) out.push(`Said: ${item.said}`)
+  if (item.context) out.push(`About: ${item.context}`)
   if (item.question) out.push(`Question: ${item.question}`)
   if (item.answer) out.push(`Answer: ${item.answer}`)
   if (item.files?.length) out.push(`Files: ${item.files.join(', ')}`)
@@ -132,10 +139,21 @@ function main() {
 
   switch (command) {
     case 'new': {
-      const { item, thread } = modify((d) =>
-        add(d, { ...options, origin: originFromEnv(), project: options.project || process.env.REQUESTS_PROJECT || path.basename(process.cwd()) })
-      )
-      return quiet ? item.id : `Logged: ${line(item, thread)}`
+      let similar = []
+      let isNewThread = false
+      const { item, thread } = modify((d) => {
+        const project = typeof options.project === 'string' ? canonicalProject(options.project, d) : detectProject(process.cwd(), d)
+        if (!findThread(d, options.thread || '', project)) {
+          isNewThread = true
+          similar = similarThreads(d, options.thread || '', project)
+        }
+        return add(d, { ...options, origin: originFromEnv(), project })
+      })
+      const note = similar.length
+        ? `\nNew thread. Similar threads exist in ${thread.project}: ${similar.map((t) => `"${t.topic}"`).join(', ')}. If it belongs there: update ${item.id} --thread "<name>"`
+        : ''
+      if (quiet) return item.id + note
+      return `Logged: ${line(item, thread)}  (${thread.project}${isNewThread ? ', new thread' : ''})${note}`
     }
     case 'update': {
       const id = positional[0]
@@ -171,6 +189,19 @@ function main() {
       const removed = modify((d) => clean(d, days, project))
       archive(removed)
       return `Deleted ${removed.length} requests done more than ${days} days ago${project ? ` in ${project}` : ''} (kept in removed.jsonl).`
+    }
+    case 'config': {
+      if (typeof options.language === 'string') {
+        const value = ['none', 'off', 'default'].includes(options.language.toLowerCase()) ? '' : options.language
+        writeConfig(filePath(), { language: value })
+      }
+      const lang = language(filePath())
+      const saved = readConfig(filePath())
+      return [
+        `Language: ${lang || "the user's (default)"}${process.env.REQUESTS_LANGUAGE ? ' (from REQUESTS_LANGUAGE)' : ''}`,
+        `Project here: ${detectProject(process.cwd(), read())}`,
+        `Settings file: ${Object.keys(saved).length ? JSON.stringify(saved) : 'none'}`
+      ].join('\n')
     }
     case 'path':
       return filePath()

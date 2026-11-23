@@ -155,6 +155,23 @@ function text(value, field, max) {
   return clean
 }
 
+// Threads in the same project whose name is close to `topic` but not the same: one contains
+// the other, or they share most of their words. Used to warn before a duplicate thread starts.
+export function similarThreads(data, topic, project) {
+  const k = key(topic)
+  const words = (s) => new Set(s.split(/[^a-z0-9]+/).filter((w) => w.length > 2))
+  const mine = words(k)
+  return data.threads.filter((t) => {
+    if (!sameProject(t.project, project)) return false
+    const other = key(t.topic)
+    if (other === k) return false
+    if (other.includes(k) || k.includes(other)) return true
+    const theirs = words(other)
+    const shared = [...mine].filter((w) => theirs.has(w)).length
+    return shared > 0 && shared >= Math.min(mine.size, theirs.size) * 0.6
+  })
+}
+
 export function findThread(data, topic, project) {
   return data.threads.find((t) => key(t.topic) === key(topic) && key(t.project) === key(project))
 }
@@ -179,6 +196,7 @@ export function add(data, fields) {
     title,
     status: fields.status ? validStatus(fields.status) : 'run',
     said: text(fields.said, 'said', 2000),
+    context: text(fields.context, 'context', 300),
     answer: text(fields.answer, 'answer', 4000),
     question: text(fields.question, 'question', 2000),
     files: (fields.files || []).map((f) => text(f, 'file', 400)).filter(Boolean),
@@ -247,6 +265,8 @@ export function update(data, id, changes, { by = 'claude', origin = null } = {})
   if (changes.answer !== undefined) item.answer = text(changes.answer, 'answer', 4000)
   if (changes.question !== undefined) item.question = text(changes.question, 'question', 2000)
   if (changes.via !== undefined) item.via = text(changes.via, 'via', 120)
+  if (changes.context !== undefined) item.context = text(changes.context, 'context', 300)
+  if (changes.thread !== undefined) moveToThread(data, item, text(changes.thread, 'thread', 80))
   if (changes.files?.length) {
     const added = changes.files.map((f) => text(f, 'file', 400)).filter(Boolean)
     item.files = [...new Set([...(item.files || []), ...added])]
@@ -263,6 +283,21 @@ export function update(data, id, changes, { by = 'claude', origin = null } = {})
   const thread = data.threads.find((t) => t.id === item.thread)
   if (thread) thread.updated = now()
   return { item, thread }
+}
+
+// Moves a request to another thread of the same project, creating it if needed.
+function moveToThread(data, item, topic) {
+  if (!topic) throw new Error('Missing a value for --thread.')
+  const from = data.threads.find((t) => t.id === item.thread)
+  const project = from ? from.project : 'No project'
+  let to = findThread(data, topic, project)
+  if (!to) {
+    const used = new Set([...data.threads.map((t) => t.id), ...data.items.map((i) => i.id)])
+    to = { id: newId(used), topic, project, created: now(), updated: now() }
+    data.threads.push(to)
+  }
+  item.thread = to.id
+  dropEmptyThreads(data)
 }
 
 export function remove(data, id) {

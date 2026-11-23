@@ -83,7 +83,7 @@
   function matches(i) {
     if (!view.query) return true
     const t = threadOf(i)
-    return [i.title, i.said, i.answer, i.question, i.via, t.topic, t.project].join(' ').toLowerCase().includes(view.query)
+    return [i.title, i.said, i.context, i.answer, i.question, i.via, t.topic, t.project].join(' ').toLowerCase().includes(view.query)
   }
   const newest = (a, b) => b.updated.localeCompare(a.updated)
   const byStatus = (a, b) => ORDER[a.status] - ORDER[b.status] || newest(a, b)
@@ -149,7 +149,7 @@
   function detail(i) {
     return `<div class="detail">
       ${i.question ? `<h4>Claude asks</h4><p>${esc(i.question)}</p>` : ''}
-      ${i.said ? `<h4>What you said</h4><p class="said">${esc(i.said)}</p>` : ''}
+      ${i.said ? `<h4>What you said</h4>${i.context ? `<p class="context">About: ${esc(i.context)}</p>` : ''}<p class="said">${esc(i.said)}</p>` : ''}
       ${i.answer ? `<h4>Answer</h4><p>${esc(i.answer)}</p>` : ''}
       ${i.via ? `<h4>Who's on it</h4><p>${esc(i.via)}</p>` : ''}
       ${i.files?.length ? `<div class="files">${i.files.map((f) => `<span>${esc(f)}</span>`).join('')}</div>` : ''}

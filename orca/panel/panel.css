@@ -261,6 +261,7 @@ main.is-board { padding: 8px 0 72px; }
 }
 .detail p { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .said { color: var(--muted); }
+.detail .context { color: var(--muted); font-style: italic; margin-bottom: 2px; }
 .files { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
 .files span {
   font: 12px/20px ui-monospace, Menlo, monospace; padding: 0 6px;
