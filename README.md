@@ -6,13 +6,13 @@
 
 A Claude Code plugin and an Orca panel. Claude splits your messages into requests, groups them by project and topic, and keeps their status up to date.
 
-[![Version](https://img.shields.io/badge/version-0.7.0-2f6feb)](https://github.com/sydneydesign/requests/commits/main)
+[![Version](https://img.shields.io/badge/version-0.8.0-2f6feb)](https://github.com/sydneydesign/requests/commits/main)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f6feb)](LICENSE)
 [![Node.js 18+](https://img.shields.io/badge/node-%E2%89%A518-2f6feb)](https://nodejs.org)
 [![Orca 1.4.248+](https://img.shields.io/badge/orca-%E2%89%A51.4.248-2f6feb)](https://github.com/stablyai/orca)
 [![No dependencies](https://img.shields.io/badge/dependencies-none-2f6feb)](#how-it-works)
 
-[Install](#install) · [Usage](#usage) · [Statuses](#statuses) · [Command reference](#command-reference) · [How it works](#how-it-works) · [Development](#development)
+[Install](#install) · [Usage](#usage) · [Statuses](#statuses) · [Command reference](#command-reference) · [Settings](#settings) · [How it works](#how-it-works) · [Development](#development)
 
 ![The Requests panel, grouped by project, in light and dark themes](docs/panel.png)
 
@@ -118,13 +118,16 @@ node claude/bin/requests.mjs <command> [options]
 
 | Command | What it does |
 | --- | --- |
-| `new --thread T --title X [--project P] [--said S] [--status S] [--quiet]` | Logs a request. Creates the thread if it does not exist. `--quiet` prints only the ID. |
-| `update <id> [--status S] [--answer A] [--question Q \| --clear-question]` | Changes a request. Also takes `--title`, `--via`, `--file` and `--quiet`. |
+| `new --thread T --title X [--said S] [--context C] [--status S] [--quiet]` | Logs a request. Creates the thread if it does not exist. Warns when a similar thread exists. `--quiet` prints only the ID. |
+| `update <id> [--status S] [--answer A] [--question Q \| --clear-question]` | Changes a request. Also takes `--title`, `--thread` (moves it), `--context`, `--via`, `--file` and `--quiet`. |
 | `show <id>` | Prints one request in full: what you said, the question, the answer and the files. |
 | `list [--project P] [--done] [--needs-you]` | Lists open requests by thread, with their IDs, ages and open questions. |
 | `remove <id>` | Deletes one request. |
 | `clean [--days 14] [--project P] [--yes]` | Deletes requests done more than N days ago. Below one day, it needs `--yes`. |
+| `config [--language L]` | Shows the settings and this folder's project. `--language` sets the language; `none` removes it. |
 | `path` | Prints the location of the list file. |
+
+`--context` records what a short reply agreed to. For example, `--said "yes" --context "the second layout"`. The panel shows it above what you said.
 
 The command takes the statuses `needs-you`, `working`, `queued` and `done`. The file stores them as `need`, `run`, `queue` and `done`.
 
@@ -144,6 +147,18 @@ flowchart LR
 - **Writes are safe.** A lock stops two sessions from overwriting each other. Each write replaces the file in one step, so Orca never reads half a file.
 - **Only your messages count.** Subagent reports, task notifications and messages from other sessions do not trigger reminders and do not mark anything as read.
 - **Workers stay quiet.** A worker that an orchestrator dispatches does not log requests. Its coordinator does.
+
+## Settings
+
+**Project.** The command takes the project name from the git repository. Every worktree of a repository logs to the same project. An existing project keeps its spelling, so `easy-one` logs to `Easy One`. To override it, set `REQUESTS_PROJECT` or pass `--project`.
+
+**Language.** By default, Claude writes titles, answers and questions in the language you write in. To fix one language for every project, run:
+
+```sh
+node claude/bin/requests.mjs config --language English
+```
+
+The setting goes to `~/.requests/config.json`. The `REQUESTS_LANGUAGE` environment variable overrides it.
 
 ## Privacy
 
