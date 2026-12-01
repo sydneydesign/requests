@@ -1,13 +1,17 @@
-// Orca plugin worker. Watches the request list, hands it to the panel and keeps the
-// status bar counter up to date. Orca starts it when the plugin is enabled (because it
-// has a status bar item) and keeps it running.
+// Orca plugin worker. Every few seconds it asks Orca which agents wait on the user, hands that
+// inbox to the panel and keeps the status bar counter up to date. It also sends the user's
+// replies to the right chat. Orca starts it when the plugin is enabled (because it has a status
+// bar item) and keeps it running.
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { archive, count, filePath, isUnread, markSeen, modify, read, remove, update } from '../claude/bin/store.mjs'
+import { buildInbox, pruneDismissed } from './inbox.mjs'
 
-// Orca's host API has no way to focus a terminal, so "Go to chat" uses Orca's own command-line
-// tool, which ships with the app. The worker runs as the user, so it can call it.
+const POLL_MS = 5000
+
+// The worker talks to Orca through Orca's own command-line tool, which ships with the app.
+// The worker runs as the user, so it can call it.
 function orcaBin() {
   const win = process.platform === 'win32'
   const candidates = [
@@ -33,79 +37,116 @@ function cliEnv() {
   return env
 }
 
-function runOrca(args) {
-  return new Promise((resolve) =>
+// Runs the CLI with --json and returns its `result`, or throws with Orca's own message.
+function orcaJson(args, timeout = 8000) {
+  return new Promise((resolve, reject) =>
     // The worker runs inside Orca's Electron with ELECTRON_RUN_AS_NODE set. The CLI launcher
     // would pass it on and Orca would start as plain Node, so drop it.
-    execFile(orcaBin(), args, { timeout: 8000, env: cliEnv() }, (error, stdout, stderr) =>
-      resolve({ ok: !error, stdout: String(stdout || ''), error: String(stderr || error?.message || '').trim() })
-    )
+    execFile(orcaBin(), [...args, '--json'], { timeout, env: cliEnv(), maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      let parsed = null
+      try {
+        parsed = JSON.parse(String(stdout || ''))
+      } catch {}
+      if (parsed?.ok) return resolve(parsed.result)
+      const message = parsed?.error?.message || parsed?.error || String(stderr || error?.message || 'No answer from Orca').trim()
+      reject(new Error(typeof message === 'string' ? message : JSON.stringify(message)))
+    })
   )
 }
 
-// The live terminal for a request's chat: the same terminal if it is still open, otherwise
-// whatever terminal now sits in the same tab. Null when the chat is gone.
-async function liveTerminal(origin) {
-  const r = await runOrca(['terminal', 'list', '--json'])
-  if (!r.ok) return null
-  let list
+// What the user dismissed, by agent session ID: ~/.requests/inbox.json.
+function stateFile() {
+  return process.env.REQUESTS_INBOX_FILE || path.join(os.homedir(), '.requests', 'inbox.json')
+}
+function readState() {
   try {
-    const parsed = JSON.parse(r.stdout)
-    list = Array.isArray(parsed) ? parsed : parsed.terminals || parsed.result?.terminals || []
+    const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8'))
+    // Keeps only well-formed entries, so a damaged file can't break the inbox.
+    const d = s && s.dismissed && typeof s.dismissed === 'object' ? s.dismissed : {}
+    return { dismissed: Object.fromEntries(Object.entries(d).filter(([, at]) => Number.isFinite(at))) }
   } catch {
-    return null
+    return { dismissed: {} }
   }
-  const alive = list.filter((t) => t.connected !== false && !t.orphaned)
-  return (
-    alive.find((t) => origin.terminal && t.handle === origin.terminal) ||
-    alive.find((t) => origin.tab && t.tabId === origin.tab) ||
-    null
-  )
+}
+// Never throws: a dismissal that fails to save only comes back after a restart.
+function writeState(state, log = () => {}) {
+  try {
+    saveState(state)
+  } catch (error) {
+    log(`Couldn't save ${stateFile()}: ${error.message}`)
+  }
+}
+function saveState(state) {
+  const file = stateFile()
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n')
+  fs.renameSync(tmp, file)
 }
 
 let stopAll = () => {}
 
 export default function activate(orca) {
-  const file = filePath()
-  let lastText = null
-  let snapshot = { data: { version: 2, threads: [], items: [] }, error: null, file }
+  let state = readState()
+  let agents = []
+  let terminals = []
+  let snapshot = { rows: [], error: null, at: 0 }
+  let lastJson = ''
 
-  function load() {
-    let text = ''
+  function rebuild() {
+    snapshot = { ...snapshot, rows: buildInbox(agents, terminals, state.dismissed) }
+  }
+
+  // One read at a time: a slow CLI call never stacks up behind the next poll.
+  let reading = null
+  function refresh() {
+    reading ||= read().finally(() => (reading = null))
+    return reading
+  }
+
+  async function read() {
     try {
-      text = fs.readFileSync(file, 'utf8')
+      const [a, t] = await Promise.all([orcaJson(['agent', 'list']), orcaJson(['terminal', 'list'])])
+      agents = Array.isArray(a?.agents) ? a.agents : []
+      terminals = Array.isArray(t?.terminals) ? t.terminals : []
+      const pruned = pruneDismissed(state.dismissed, agents)
+      if (Object.keys(pruned).length !== Object.keys(state.dismissed).length) {
+        state = { ...state, dismissed: pruned }
+        writeState(state, orca.log)
+      }
+      snapshot = { rows: [], error: null, at: Date.now() }
+      rebuild()
     } catch (error) {
-      if (error.code !== 'ENOENT') text = `\0${error.message}`
+      snapshot = { ...snapshot, error: `Couldn't read Orca's agents: ${error.message}` }
     }
-    if (text === lastText) return false
-    lastText = text
-    try {
-      snapshot = { data: read(file), error: null, file }
-    } catch (error) {
-      snapshot = { ...snapshot, error: error.message }
-    }
-    return true
+    publish()
+  }
+
+  // Tells the panel and the counter, only when something changed.
+  function publish(force = false) {
+    const json = JSON.stringify({ rows: snapshot.rows, error: snapshot.error })
+    if (!force && json === lastJson) return
+    lastJson = json
+    orca.panels.post('inbox.changed', snapshot)
+    void counter()
   }
 
   async function counter() {
     if (!orca.host.has('statusBar.update')) return
-    const n = count(snapshot.data)
-    const moving = n.run + n.queue
-    const unread = snapshot.data.items.filter(isUnread)
-    const unreadNeed = unread.filter((i) => i.status === 'need')
-    let text = 'All clear'
-    if (n.need) text = `${n.need} need${n.need > 1 ? '' : 's'} you` + (moving ? `, ${moving} in progress` : '')
-    else if (moving) text = `${moving} in progress`
-    if (unread.length) text += `, ${unread.length} new`
+    const rows = snapshot.rows
+    const blocked = rows.filter((r) => r.state === 'blocked').length
+    const text = rows.length ? `${rows.length} waiting on you` : 'All clear'
     // Orca refuses a tooltip over 256 characters.
     const fit = (s) => (s.length > 256 ? s.slice(0, 255) + '…' : s)
-    const tooltip = fit(snapshot.error
-      ? `Requests: ${snapshot.error}`
-      : unread.length
-        ? `New: ${unread.slice(0, 5).map((i) => i.title).join('; ')}${unread.length > 5 ? '…' : ''}`
-        : 'Open "Requests" in the right sidebar')
-    // Orange only for something new that needs the user; seen-but-unanswered stays calm.
-    const tone = snapshot.error ? 'danger' : unreadNeed.length ? 'warning' : unread.length ? 'accent' : 'neutral'
+    const tooltip = fit(
+      snapshot.error
+        ? `Requests: ${snapshot.error}`
+        : rows.length
+          ? rows.slice(0, 4).map((r) => `${r.project}: ${r.ask}`).join('\n') + (rows.length > 4 ? '\n…' : '')
+          : 'No chat is waiting on you'
+    )
+    // Orange when an agent is stuck on a permission; calm otherwise.
+    const tone = snapshot.error ? 'danger' : blocked ? 'warning' : rows.length ? 'accent' : 'neutral'
     try {
       await orca.host.call('statusBar.update', { id: 'counter', text, tooltip, tone })
     } catch (error) {
@@ -113,89 +154,72 @@ export default function activate(orca) {
     }
   }
 
-  function notify() {
-    orca.panels.post('requests.changed', snapshot)
-    void counter()
-  }
+  const rowById = (id) => snapshot.rows.find((r) => r.id === id) || null
+  const agentById = (id) => agents.find((a) => a.orcaSessionId === id) || null
 
-  function check() {
-    if (load()) notify()
-  }
-
-  // Watch the folder (the file is replaced on every save) and, just in case, look every 4 s.
-  let pending = null
-  let watcher = null
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    watcher = fs.watch(path.dirname(file), () => {
-      clearTimeout(pending)
-      pending = setTimeout(check, 120)
-    })
-  } catch (error) {
-    orca.log(`Can't watch ${path.dirname(file)}: ${error.message}`)
-  }
-  const poll = setInterval(check, 4000)
-
-  orca.panels.handle('requests.read', async () => {
-    load()
+  orca.panels.handle('inbox.read', async () => {
+    await refresh()
     return snapshot
   })
 
-  // `question` only comes with "Undo" after "Mark done", to put the question back.
-  orca.panels.handle('requests.update', async ({ id, status, question }) => {
-    modify((d) => update(d, id, question === undefined ? { status } : { status, question }, { by: 'user' }), file)
-    check()
-    return snapshot
-  })
-
-  // Opening a request in the panel counts as reading it.
-  orca.panels.handle('requests.seen', async ({ id }) => {
-    load()
-    const item = snapshot.data.items.find((i) => i.id === id)
-    if (item && isUnread(item)) {
-      modify((d) => markSeen(d, id), file)
-      check()
+  // Types the reply into the chat's terminal and presses Enter. The agent then starts a turn,
+  // so the row leaves the inbox until it finishes.
+  // result: "sent", "gone" (the chat's terminal is closed), "changed" (the chat said something
+  // new since the panel showed it, so the reply may answer the wrong question) or "failed".
+  orca.panels.handle('inbox.send', async ({ id, text, seen }) => {
+    const reply = String(text || '').trim()
+    if (!reply) return { snapshot, result: 'failed', error: 'The reply is empty.' }
+    await refresh()
+    // Fresh data only: an old terminal handle could point at another program by now.
+    if (snapshot.error) return { snapshot, result: 'failed', error: snapshot.error }
+    const row = rowById(id)
+    if (!row) return { snapshot, result: 'failed', error: 'That chat is no longer waiting.' }
+    if (seen && row.updatedAt !== seen) return { snapshot, result: 'changed' }
+    if (!row.handle) return { snapshot, result: 'gone' }
+    try {
+      // One token each (--flag=value): Orca's parser reads a value that starts with -- as a flag.
+      await orcaJson(['terminal', 'send', `--terminal=${row.handle}`, `--text=${reply}`, '--enter'], 15000)
+    } catch (error) {
+      orca.log(`Couldn't send to ${row.handle}: ${error.message}`)
+      return { snapshot, result: 'failed', error: error.message }
     }
-    return snapshot
+    // Hide it now; Orca reports the new turn within a few seconds.
+    state = { ...state, dismissed: { ...state.dismissed, [id]: row.updatedAt } }
+    writeState(state, orca.log)
+    rebuild()
+    publish()
+    return { snapshot, result: 'sent' }
   })
 
-  // Switches Orca to the chat the request came from and marks it read.
-  // result: "switched", "closed" (that chat is gone), "unknown" (logged before chats were
-  // recorded, or outside Orca) or "failed".
-  orca.panels.handle('requests.goto', async ({ id }) => {
-    load()
-    const item = snapshot.data.items.find((i) => i.id === id)
-    if (!item) return { snapshot, result: 'failed', error: 'That request no longer exists.' }
-    if (!item.origin) return { snapshot, result: 'unknown' }
-    const terminal = await liveTerminal(item.origin)
-    let result = 'closed'
-    let error = ''
-    if (terminal) {
-      const r = await runOrca(['terminal', 'switch', '--terminal', terminal.handle])
-      result = r.ok ? 'switched' : 'failed'
-      error = r.error
-      if (!r.ok) orca.log(`Couldn't switch to ${terminal.handle}: ${r.error}`)
+  // Switches Orca to the chat. result: "switched", "gone" or "failed".
+  orca.panels.handle('inbox.goto', async ({ id }) => {
+    await refresh()
+    const row = rowById(id)
+    if (!row?.handle) return { snapshot, result: 'gone' }
+    try {
+      await orcaJson(['terminal', 'switch', `--terminal=${row.handle}`])
+      return { snapshot, result: 'switched' }
+    } catch (error) {
+      return { snapshot, result: 'failed', error: error.message }
     }
-    if (isUnread(item)) modify((d) => markSeen(d, id), file)
-    check()
-    return { snapshot, result, error }
   })
 
-  orca.panels.handle('requests.remove',async ({ id }) => {
-    const item = modify((d) => remove(d, id), file)
-    archive([item], file)
-    check()
+  // Hides a row until its agent says something new. `undo` puts it back.
+  orca.panels.handle('inbox.dismiss', async ({ id, undo }) => {
+    const dismissed = { ...state.dismissed }
+    if (undo) delete dismissed[id]
+    else dismissed[id] = agentById(id)?.updatedAt || Date.now()
+    state = { ...state, dismissed }
+    writeState(state, orca.log)
+    rebuild()
+    publish()
     return snapshot
   })
 
-  load()
-  void counter()
+  void refresh()
+  const poll = setInterval(refresh, POLL_MS)
 
-  stopAll = () => {
-    clearInterval(poll)
-    clearTimeout(pending)
-    watcher?.close()
-  }
+  stopAll = () => clearInterval(poll)
 }
 
 export function deactivate() {

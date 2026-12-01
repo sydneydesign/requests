@@ -2,42 +2,42 @@
 
 # Requests
 
-**Follow what you ask Claude for, one thread at a time.**
+**Answer your waiting Claude chats from one inbox.**
 
-A Claude Code plugin and an Orca panel. Claude splits your messages into requests, groups them by project and topic, and keeps their status up to date.
+An Orca panel and a small Claude Code plugin. The panel lists every chat whose turn has ended, grouped by project, with the question it asks. Pick an option or type a reply, and the panel sends it to that chat.
 
-[![Version](https://img.shields.io/badge/version-0.8.0-2f6feb)](https://github.com/sydneydesign/requests/commits/main)
+[![Version](https://img.shields.io/badge/version-0.9.0-2f6feb)](https://github.com/sydneydesign/requests/commits/main)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f6feb)](LICENSE)
 [![Node.js 18+](https://img.shields.io/badge/node-%E2%89%A518-2f6feb)](https://nodejs.org)
 [![Orca 1.4.248+](https://img.shields.io/badge/orca-%E2%89%A51.4.248-2f6feb)](https://github.com/stablyai/orca)
 [![No dependencies](https://img.shields.io/badge/dependencies-none-2f6feb)](#how-it-works)
 
-[Install](#install) · [Usage](#usage) · [Statuses](#statuses) · [Command reference](#command-reference) · [Settings](#settings) · [How it works](#how-it-works) · [Development](#development)
+[Install](#install) · [Usage](#usage) · [How it works](#how-it-works) · [Updating](#updating) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
-![The Requests panel, grouped by project, in light and dark themes](docs/panel.png)
+![The Requests panel in light and dark themes, with one chat open and its two options as buttons](docs/panel.png)
 
 </div>
 
 ## Why
 
-You send Claude Code several things in one message. Some get done right away. Some need a decision from you. Some wait for other work. A few days later, nobody remembers which. Requests keeps that list for you. Each request stays open until it is addressed, even after the chat it came from has closed.
+You run several Claude chats at once, in several projects. Each one stops when it finishes or needs a decision. To find out which ones wait on you, you have to visit every tab. Requests collects them in one list. You answer each one without leaving the list.
 
 ## Features
 
-- **One request per ask.** Claude splits each message into separate requests and logs them before it starts work.
-- **Threads by topic.** Requests group into threads, such as "Pricing page" or "Login bug", inside each project.
-- **Live status.** Each request is *needs you*, *in progress*, *queued* or *done*. Claude updates it as the work moves.
-- **Reply from the panel.** **Reply** opens the chat the request came from and copies its reference.
-- **List and board views.** Group by project or by status, or see the requests as columns.
-- **Status bar counter.** The counter turns orange only when something new needs you.
-- **Idle detection.** The panel flags work with no update for a while. Claude gets the same reminder.
-- **Local and dependency-free.** Everything stays in one JSON file on your computer. The plugin uses Node.js built-ins only.
+- **Only what waits on you.** A chat shows up when its turn ends or when it waits for a permission. Chats that are still working stay out.
+- **Grouped by project.** The project that has waited longest comes first.
+- **The question, not the whole reply.** Each row shows the chat's name and the question it ends with. Open a row to read the full message.
+- **Answer in place.** Numbered choices become buttons. Press `1` to `9`, or type a reply and press Enter. The panel sends it to the chat.
+- **Dismiss.** Hide a chat until it says something new.
+- **Status bar counter.** It shows how many chats wait on you. It turns orange when a chat waits for a permission.
+- **No logging.** Claude does no bookkeeping. The panel reads Orca's own agent list.
+- **Local and dependency-free.** Node.js built-ins only. No network calls.
 
 ## Requirements
 
 | Tool | Version |
 | --- | --- |
-| [Orca](https://github.com/stablyai/orca) | 1.4.248 or later |
+| [Orca](https://github.com/stablyai/orca) | 1.4.248 or later, with `orca agent list` |
 | [Claude Code](https://claude.com/claude-code) | Any current version |
 | [Node.js](https://nodejs.org) | 18 or later |
 
@@ -52,14 +52,16 @@ git clone https://github.com/sydneydesign/requests
 orca plugin dev load requests
 ```
 
-Orca shows what the plugin needs. The plugin runs only its own code. Orca then prints the same command with `--approve`. Run it to confirm.
+Orca shows what the plugin needs. Orca then prints the same command with `--approve`. Run it to confirm.
 
-### 2. Claude Code
+### 2. Claude Code (optional)
 
 ```text
 /plugin marketplace add sydneydesign/requests
 /plugin install requests@requests
 ```
+
+The Claude Code plugin is optional. It tells Claude to end each reply with one question and numbered choices. The panel works without it, but it finds fewer questions and fewer buttons.
 
 ### 3. Start a new Claude Code session
 
@@ -67,102 +69,57 @@ The plugin loads its instructions when a session starts.
 
 ## Usage
 
-1. Talk to Claude as usual. When the list changes, Claude ends its reply with a line such as `→ 2 logged, 1 closed: Pricing page (2), Login bug (1)`.
+1. Work with Claude in Orca as usual.
 2. Open the flag icon in Orca's right sidebar.
-3. To answer a request, press **Reply**. Orca switches to the chat the request came from and copies its reference. Paste it and write your answer after it: `[k3fp] the second option`. Claude then moves the request on.
+3. Click a row to open it. The row shows Claude's last message.
+4. Answer the chat:
+   - Press a numbered button, or press `1` to `9`.
+   - Or type a reply and press Enter. Shift+Enter adds a new line.
+5. The panel sends the answer. The chat starts working, and the row leaves the list.
 
-### List view
+Other actions:
 
-- The list groups requests by project.
-- Inside each project, requests that need you come first. In-progress requests come next, then queued ones.
-- Done requests fold into one line per project.
-- The display button (the sliders icon) groups by status, filters to one project, or shows all done requests instead of today's.
-- New updates from Claude show in bold with a dot. They count as read when you open them in the panel or write in their chat.
+- **Go to chat** switches Orca to the chat's terminal.
+- **Dismiss** hides the chat until it says something new. **Undo** in the toast brings it back.
+- `j` and `k` move between chats.
+- The display button (the sliders icon) filters the list to one project.
 
-### Board view
+### What each dot means
 
-Press **Board** at the top of the panel. The board shows one column per status. **List** switches back. The panel remembers the last view.
-
-![The Requests board in light and dark themes](docs/board.png)
-
-- Each card shows the request ID, the time since its last change, the title, and Claude's question or the thread.
-- Click a card to see what you said and Claude's answer. The card offers **Reply** (or **Go to chat** when there is no question) and **Mark done**.
-- Widen the right sidebar to fit more columns. In a narrow sidebar, the columns scroll sideways.
-
-## Statuses
-
-| Status | Meaning |
+| Dot | Meaning |
 | --- | --- |
-| **Needs you** | Claude waits for a decision, an answer, or a task only you can do. |
-| **In progress** | Claude, a subagent or another session works on it. |
-| **Queued** | It waits for other work, for another person, or is parked for later. |
-| **Done** | It is addressed. You can reopen it from the panel. |
+| Orange | The chat waits for a permission. Answer it in the chat. |
+| Blue | The chat ends with a question. |
+| Grey ring | The chat finished its turn and asks nothing. |
 
-**Idle requests.** An in-progress request with no update for 30 minutes shows "idle" in orange. For work handed to a subagent or another session, the limit is 3 hours. An idle request is probably finished and never closed. Mark it done, or tell Claude.
+### When you cannot reply from the panel
 
-Claude also gets reminders:
-
-- With every message you type, Claude sees its own idle requests in that chat.
-- With every message you type, Claude sees what waits on you in that chat and project. Other projects appear only as a count.
-- When a session starts, Claude sees the project's requests that nobody touched for over a day, and the threads finished this week, so it reuses their names.
-
-**What Claude logs.** Claude logs anything that involves work, even work it finishes in the same reply. It skips quick questions it answers on the spot.
-
-## Command reference
-
-Claude uses this command. You can run it too:
-
-```sh
-node claude/bin/requests.mjs <command> [options]
-```
-
-| Command | What it does |
+| Case | What the panel shows |
 | --- | --- |
-| `new --thread T --title X [--said S] [--context C] [--status S] [--quiet]` | Logs a request. Creates the thread if it does not exist. Warns when a similar thread exists. `--quiet` prints only the ID. |
-| `update <id> [--status S] [--answer A] [--question Q \| --clear-question]` | Changes a request. Also takes `--title`, `--thread` (moves it), `--context`, `--via`, `--file` and `--quiet`. |
-| `show <id>` | Prints one request in full: what you said, the question, the answer and the files. |
-| `list [--project P] [--done] [--needs-you]` | Lists open requests by thread, with their IDs, ages and open questions. |
-| `remove <id>` | Deletes one request. |
-| `clean [--days 14] [--project P] [--yes]` | Deletes requests done more than N days ago. Below one day, it needs `--yes`. |
-| `config [--language L]` | Shows the settings and this folder's project. `--language` sets the language; `none` removes it. |
-| `path` | Prints the location of the list file. |
-
-`--context` records what a short reply agreed to. For example, `--said "yes" --context "the second layout"`. The panel shows it above what you said.
-
-The command takes the statuses `needs-you`, `working`, `queued` and `done`. The file stores them as `need`, `run`, `queue` and `done`.
+| The chat waits for a permission | A note to answer the menu in the chat, plus **Go to chat**. |
+| The chat's terminal is closed or asleep | A note to reopen its workspace in Orca. |
+| The chat is an Orca chat, not a terminal | A note to answer it in Orca. |
 
 ## How it works
 
-Requests has two parts. Both share one file, `~/.requests/requests.json`.
-
 ```mermaid
 flowchart LR
-  A["Claude Code plugin<br/>instructions, reminders,<br/>requests.mjs"] -- "new, update" --> F[("~/.requests/<br/>requests.json")]
-  F -- "watches" --> B["Orca plugin<br/>panel, status bar counter"]
-  B -- "Mark done, reopen, remove" --> F
+  O["Orca<br/>agent list, terminal list"] -- "every 5 s" --> W["Worker<br/>orca/worker.mjs"]
+  W -- "rows" --> P["Panel<br/>and status bar counter"]
+  P -- "reply" --> W
+  W -- "terminal send" --> O
+  C["Claude Code plugin<br/>INSTRUCTIONS.md"] -. "question last,<br/>numbered choices" .-> O
 ```
 
-- **The Claude Code plugin** gives Claude its instructions when a session starts, plus the command that logs and updates requests. Each request records the Orca chat that last updated it.
-- **The Orca plugin** watches the file. It shows the panel in the right sidebar and the counter in the status bar.
-- **Writes are safe.** A lock stops two sessions from overwriting each other. Each write replaces the file in one step, so Orca never reads half a file.
-- **Only your messages count.** Subagent reports, task notifications and messages from other sessions do not trigger reminders and do not mark anything as read.
-- **Workers stay quiet.** A worker that an orchestrator dispatches does not log requests. Its coordinator does.
-
-## Settings
-
-**Project.** The command takes the project name from the git repository. Every worktree of a repository logs to the same project. An existing project keeps its spelling, so `easy-one` logs to `Easy One`. To override it, set `REQUESTS_PROJECT` or pass `--project`.
-
-**Language.** By default, Claude writes titles, answers and questions in the language you write in. To fix one language for every project, run:
-
-```sh
-node claude/bin/requests.mjs config --language English
-```
-
-The setting goes to `~/.requests/config.json`. The `REQUESTS_LANGUAGE` environment variable overrides it.
+- **The worker** runs `orca agent list` and `orca terminal list` every 5 seconds. It keeps the agents in state `done` or `blocked`. Agents that are `working`, or `waiting` on background work, stay out.
+- **The question.** The worker reads each agent's last message. The question is the last paragraph with a question mark. A numbered list right after the question becomes the options. A `## Options` heading also works.
+- **The reply.** The worker finds the chat's live terminal and runs `orca terminal send --enter` with your text.
+- **Dismissals** go to `~/.requests/inbox.json`. Each one stores the time of the chat's last message. A newer message brings the chat back. `REQUESTS_INBOX_FILE` overrides the location.
+- **The Claude Code plugin** prints `claude/INSTRUCTIONS.md` when a session starts. It has no other hooks and no command.
 
 ## Privacy
 
-Requests runs on your computer only. It makes no network calls. The list does not sync between machines.
+Requests runs on your computer only. It makes no network calls. It talks only to your local Orca.
 
 ## Updating
 
@@ -176,14 +133,16 @@ Orca reloads the plugin when its files change. If the new version asks for new a
 
 **Claude Code.** Run `/plugin marketplace update requests`, then start a new session.
 
+**From 0.8.0 and earlier.** The old request list stays in `~/.requests/requests.json`. The panel no longer reads it. Delete it when you no longer need it.
+
 ## Troubleshooting
 
 | Problem | Fix |
 | --- | --- |
-| Claude Code asks for permission each time it logs a request. | Allow `node …/requests.mjs` in `/permissions`. |
-| You deleted a request by mistake. | Find it in `~/.requests/removed.jsonl`. Deletes from the panel and from `clean` both go there. |
-| A request offers **Copy reference** instead of **Reply**. | It was logged before version 0.4.0 and does not know its chat. |
-| **Reply** does not jump to the exact message. | **Reply** and **Go to chat** open the chat's tab, not a message in it. |
+| The panel shows "Couldn't read Orca's agents". | Run `orca agent list --json` in a terminal. Update Orca if the command is unknown. |
+| A chat that waits on you is missing. | Orca lists a terminal agent only after it first reports. Send it one message from its tab. |
+| A row shows the first line of the reply instead of a question. | Claude did not end with a question mark. Install the Claude Code plugin. |
+| **Send** says the chat is closed. | Its terminal is gone. Reopen its workspace in Orca, then answer there. |
 | Clicking the counter does not open the panel. | Orca does not let plugins open their own panel. Use the flag icon in the right sidebar. |
 
 ## Development
@@ -195,24 +154,29 @@ Load this folder in both apps:
 
 Orca reloads the plugin when its files change.
 
-`dev/panel-harness.html` renders the panel against test data in any browser, without Orca. It is not part of the plugin. It takes these URL parameters:
+Run the tests:
+
+```sh
+node --test tests/inbox.test.mjs
+```
+
+`dev/inbox-harness.html` renders the panel against fake agents, without Orca. It is not part of the plugin. It loads ES modules, so serve the folder first, for example with `npx --yes serve -l 4173 .`. Then open `http://localhost:4173/dev/inbox-harness.html`. It takes these URL parameters:
 
 | Parameter | Values |
 | --- | --- |
-| `data` | `demo`, `worst`, `empty`, `one`, `huge` |
-| `view` | `board`, `list` |
-| `group` | `project`, `status` |
+| `data` | `demo`, `worst`, `empty` |
 | `theme` | `light`, `dark` |
+| `open` | `1` for the first row, or an agent ID such as `a1` |
 
 ```text
 claude/              Claude Code plugin
   INSTRUCTIONS.md    What Claude reads when a session starts
-  bin/context.mjs    SessionStart and UserPromptSubmit hooks
-  bin/requests.mjs   The command Claude uses
-  bin/store.mjs      Reads and writes the list (shared with Orca)
+  bin/context.mjs    SessionStart hook
 orca/                Orca plugin
-  worker.mjs         Watches the file, serves the panel
+  inbox.mjs          Turns Orca's agents into rows (no I/O)
+  worker.mjs         Polls Orca, serves the panel, sends replies
   panel/             Panel UI
+tests/               Tests for inbox.mjs
 dev/                 Panel test harness
 ```
 

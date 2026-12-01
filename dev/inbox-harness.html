@@ -1,0 +1,88 @@
+<!doctype html>
+<!--
+  Dev only, not part of the plugin. Renders the real inbox panel against fake Orca agents,
+  through a fake worker bridge, so it can be checked in a browser without Orca.
+  Serve the repo (for example `npx --yes serve -l 4173 .`) and open
+  http://localhost:4173/dev/inbox-harness.html?theme=light|dark&data=demo|empty|worst&open=1|<session id>
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inbox harness</title>
+  <link rel="stylesheet" href="../orca/panel/panel.css">
+  <style>
+    :root.light { --orca-background: #ffffff; --orca-foreground: #0a0a0a; --orca-muted: #f4f4f5; --orca-muted-foreground: #71717a; --orca-border: #e4e4e7; --orca-accent: #f4f4f5; }
+    :root.dark { --orca-background: #0a0a0a; --orca-foreground: #fafafa; --orca-muted: #1f1f1f; --orca-muted-foreground: #a1a1aa; --orca-border: #27272a; --orca-accent: #1f1f1f; }
+  </style>
+  <script type="module">
+    import { buildInbox } from '../orca/inbox.mjs'
+    const params = new URLSearchParams(location.search)
+    document.documentElement.classList.add(params.get('theme') === 'dark' ? 'dark' : 'light')
+    const now = Date.now()
+    const h = (n) => now - n * 3600_000
+    const pane = (n) => `tab${n}:leaf${n}`
+    const demo = [
+      { orcaSessionId: 'a1', kind: 'terminal', agent: 'claude', state: 'done', repo: 'Easy One', workspace: 'explora/JOR-001', title: 'Iconos de fichar', paneKey: pane(1), updatedAt: h(20),
+        lastAssistantMessage: 'I standardised the icons and labels on the four clock-in screens.\n\nTwo choices are left. Which do you want?\n\n1. **Sky blue** arc, pale badges\n2. **Teal** arc, white badges with a coloured icon' },
+      { orcaSessionId: 'a2', kind: 'terminal', agent: 'claude', state: 'done', repo: 'Easy One', workspace: 'main', title: 'Claude', paneKey: pane(2), updatedAt: h(21),
+        lastAssistantMessage: 'The screenshot script now warns at once when the canvas lacks the branch.\n\nShould I push `main` to GitHub?' },
+      { orcaSessionId: 'a3', kind: 'terminal', agent: 'claude', state: 'blocked', repo: 'gg-ez', workspace: 'main', title: 'Bandeja', paneKey: pane(3), updatedAt: now - 4 * 60000,
+        lastAssistantMessage: 'Running the migration check.' },
+      { orcaSessionId: 'a4', kind: 'terminal', agent: 'claude', state: 'done', repo: 'gg-ez', workspace: 'main', title: 'PRO-014', paneKey: pane(4), updatedAt: h(2),
+        lastAssistantMessage: 'The builder finished `PRO-014`. Tests pass.\n\nSteps:\n\n1. Wrote the test\n2. Wrote the code\n\nThe PR is open.' },
+      { orcaSessionId: 'a5', kind: 'terminal', agent: 'claude', state: 'done', repo: 'orquestador', workspace: 'main', title: 'Auditoría', paneKey: 'gone:gone', updatedAt: h(22),
+        lastAssistantMessage: '¿Subo main de Easy One? Tiene 6 commits sin subir.' },
+      { orcaSessionId: 'a6', kind: 'terminal', agent: 'claude', state: 'working', repo: 'requests', workspace: 'main', title: 'Claude', paneKey: pane(6), updatedAt: now, lastAssistantMessage: null }
+    ]
+    const worst = [
+      ...demo,
+      { orcaSessionId: 'w1', kind: 'terminal', agent: 'claude', state: 'done', repo: 'A project with a very long name that never ends', workspace: 'feature/an-extremely-long-branch-name-without-breaks', title: 'Supercalifragilisticexpialidocious-title-with-no-spaces-at-all', paneKey: pane(7), updatedAt: h(200),
+        lastAssistantMessage: 'x'.repeat(400) + '\n\nIs https://example.com/a/very/long/url/that/does/not/break/anywhere/at/all/and/keeps/going ok?\n\n1. ' + 'Yes '.repeat(40) + '\n2. No' },
+      { orcaSessionId: 'w2', kind: 'chat', agent: 'claude', state: 'done', workspace: 'Random chat', title: 'Random chat', updatedAt: h(30), lastAssistantMessage: '¡Hola! ¿En qué empiezo?' },
+      { orcaSessionId: 'w3', kind: 'terminal', agent: 'claude', state: 'done', repo: 'gg-ez', workspace: 'main', title: '', paneKey: pane(8), updatedAt: h(1), lastAssistantMessage: '' },
+      { orcaSessionId: 'w4', kind: 'terminal', agent: 'claude', state: 'done', repo: 'gg-ez', workspace: 'main', title: '日本語のタイトル', paneKey: pane(9), updatedAt: h(3),
+        lastAssistantMessage: '```js\nconst a = b ? c : d\n```\n\n移行しますか？' }
+    ]
+    const agents = params.get('data') === 'empty' ? [] : params.get('data') === 'worst' ? worst : demo
+    const terminals = Array.from({ length: 9 }, (_, i) => ({ handle: `term_${i + 1}`, tabId: `tab${i + 1}`, leafId: `leaf${i + 1}` }))
+    const dismissed = {}
+    const snap = () => ({ rows: buildInbox(agents, terminals, dismissed), error: null, at: Date.now() })
+    window.orca = {
+      plugin: {
+        request: async (name, input) => {
+          if (name === 'inbox.read') return snap()
+          if (name === 'inbox.send') { dismissed[input.id] = now; console.log('send', input); return { snapshot: snap(), result: 'sent' } }
+          if (name === 'inbox.goto') return { snapshot: snap(), result: 'switched' }
+          if (name === 'inbox.dismiss') { if (input.undo) delete dismissed[input.id]; else dismissed[input.id] = now; return snap() }
+        },
+        on: () => {}
+      }
+    }
+    const s = document.createElement('script')
+    s.src = '../orca/panel/panel.js'
+    const open = params.get('open')
+    if (open) s.onload = () => setTimeout(() => document.querySelector(open === '1' ? '.row' : `[data-id="${open}"] .row`)?.click(), 50)
+    document.body.appendChild(s)
+  </script>
+</head>
+<body>
+  <header class="head">
+    <div class="top">
+      <p class="summary" id="summary" aria-live="polite">Waiting on you</p>
+      <div class="ptools">
+        <div class="menuwrap">
+          <button id="displaybtn" class="iconbtn" aria-label="Display options" aria-expanded="false" aria-controls="displaymenu" title="Display options">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="5" cy="4" r="1.7" fill="var(--bg)" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="8" r="1.7" fill="var(--bg)" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="12" r="1.7" fill="var(--bg)" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <div class="menu" id="displaymenu" hidden>
+            <div class="menu-row"><label for="project">Project</label><select id="project"></select></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main id="list"></main>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

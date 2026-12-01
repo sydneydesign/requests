@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "requests",
   "name": "Requests",
-  "version": "0.8.0",
-  "description": "What you ask Claude for in the chat, split into requests and grouped into threads, with their status.",
+  "version": "0.9.0",
+  "description": "The chats that wait on you, grouped by project. Answer them from the panel.",
   "license": "MIT",
   "author": {
     "name": "Sydney",
@@ -32,7 +32,7 @@
         "text": "Requests",
         "icon": "flag",
         "tone": "neutral",
-        "tooltip": "Requests to Claude"
+        "tooltip": "Chats waiting on you"
       }
     ]
   },

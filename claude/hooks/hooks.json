@@ -3,14 +3,7 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/context.mjs\" start" }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/context.mjs\" message" }
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/context.mjs\"" }
         ]
       }
     ]

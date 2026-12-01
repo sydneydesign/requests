@@ -4,12 +4,12 @@
     "name": "Sydney",
     "url": "https://github.com/sydneydesign"
   },
-  "description": "Requests: follow what you ask Claude for, thread by thread, in an Orca panel.",
+  "description": "Requests: answer your waiting Claude chats from one inbox in Orca.",
   "plugins": [
     {
       "name": "requests",
       "source": "./claude",
-      "description": "Splits what you ask for in the chat into requests, groups them into threads and keeps them up to date for the Orca panel."
+      "description": "Tells Claude to end each reply with one clear question and numbered choices, so you can answer it from the Requests panel in Orca."
     }
   ]
 }
