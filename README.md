@@ -2,6 +2,8 @@
 
 # Requests
 
+> **Legacy.** This plugin is retired as of December 2026. Orca now covers this natively. The code stays here for reference.
+
 **Answer your waiting Claude chats from one inbox.**
 
 An Orca panel and a small Claude Code plugin. The panel lists every chat whose turn has ended, grouped by project, with the question it asks. Pick an option or type a reply, and the panel sends it to that chat.
